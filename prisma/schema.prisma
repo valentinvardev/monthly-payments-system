@@ -219,7 +219,11 @@ model Payment {
 
   @@index([invoiceId])
   @@index([method, status])
-  @@index([externalId])
+  // Único: es el id de pago de Mercado Pago (o el de la preferencia en las
+  // filas INITIATED). El webhook ya evita el doble registro con un lock;
+  // esto hace que la base lo rechace aunque algún código se olvide del lock.
+  // Los pagos manuales lo dejan en null, y los null no chocan entre sí.
+  @@unique([externalId])
 }
 
 model PaymentMethodConfig {
