@@ -75,35 +75,51 @@ async function process(req: NextRequest) {
     return NextResponse.json({ ok: true, ignored: true, reason: "invoice_not_found" });
   }
 
-  // Idempotency: if we already saw this MP payment id, skip mutating.
-  const already = await prisma.payment.findFirst({
-    where: { externalId: String(payment.id) },
-  });
-  if (already && already.status === "CONFIRMED") {
-    return NextResponse.json({ ok: true, alreadyProcessed: true });
-  }
+  // Idempotencia. Mercado Pago manda la misma notificación dos veces casi
+  // al mismo tiempo (y la reintenta si no contestamos 200). Preguntar
+  // «¿ya lo vi?» y después insertar no alcanza: las dos requests preguntan
+  // antes de que ninguna inserte. Por eso la pregunta y la escritura van
+  // en una transacción que primero toma un lock por id de pago: la segunda
+  // request espera a que la primera termine y recién ahí pregunta.
+  const externalId = String(payment.id);
+  const lockKey = `mp-payment:${externalId}`;
 
   if (payment.status === "approved") {
-    await prisma.$transaction(async (tx) => {
-      await tx.payment.create({
-        data: {
-          invoiceId,
-          method: "MERCADOPAGO",
-          status: "CONFIRMED",
-          amountUsd: invoice.amountUsd,
-          arsAmount: payment.transaction_amount ?? null,
-          externalId: String(payment.id),
-          externalRaw: payment as unknown as object,
-          confirmedAt: payment.date_approved
-            ? new Date(payment.date_approved)
-            : new Date(),
-        },
+    const firstTime = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      const seen = await tx.payment.findFirst({
+        where: { method: "MERCADOPAGO", externalId, status: { not: "INITIATED" } },
       });
+      if (seen?.status === "CONFIRMED") return false;
+
+      const data = {
+        status: "CONFIRMED" as const,
+        arsAmount: payment.transaction_amount ?? null,
+        externalRaw: payment as unknown as object,
+        confirmedAt: payment.date_approved ? new Date(payment.date_approved) : new Date(),
+      };
+      if (seen) {
+        await tx.payment.update({ where: { id: seen.id }, data });
+      } else {
+        await tx.payment.create({
+          data: {
+            ...data,
+            invoiceId,
+            method: "MERCADOPAGO",
+            amountUsd: invoice.amountUsd,
+            externalId,
+          },
+        });
+      }
       await tx.invoice.update({
         where: { id: invoice.id },
         data: { status: "PAID", paidAt: new Date() },
       });
+      return true;
     });
+    if (!firstTime) {
+      return NextResponse.json({ ok: true, alreadyProcessed: true });
+    }
 
     // Best-effort notifications. Failures are logged to EmailLog inside
     // sendEmail; we don't want to retry the webhook just because Resend
@@ -116,7 +132,7 @@ async function process(req: NextRequest) {
         clientName: invoice.client.fullName,
         description: invoice.description,
         amountUsd: Number(invoice.amountUsd),
-        externalId: String(payment.id),
+        externalId,
       }),
       invoiceId: invoice.id,
     });
@@ -131,18 +147,29 @@ async function process(req: NextRequest) {
   }
 
   if (payment.status === "rejected" || payment.status === "cancelled") {
-    await prisma.payment.create({
-      data: {
-        invoiceId,
-        method: "MERCADOPAGO",
-        status: "REJECTED",
-        amountUsd: invoice.amountUsd,
-        arsAmount: payment.transaction_amount ?? null,
-        externalId: String(payment.id),
-        externalRaw: payment as unknown as object,
-      },
+    const firstTime = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      const seen = await tx.payment.findFirst({
+        where: { method: "MERCADOPAGO", externalId, status: { not: "INITIATED" } },
+        select: { id: true },
+      });
+      if (seen) return false;
+      await tx.payment.create({
+        data: {
+          invoiceId,
+          method: "MERCADOPAGO",
+          status: "REJECTED",
+          amountUsd: invoice.amountUsd,
+          arsAmount: payment.transaction_amount ?? null,
+          externalId,
+          externalRaw: payment as unknown as object,
+        },
+      });
+      return true;
     });
-    return NextResponse.json({ ok: true, marked: "REJECTED" });
+    return NextResponse.json(
+      firstTime ? { ok: true, marked: "REJECTED" } : { ok: true, alreadyProcessed: true },
+    );
   }
 
   // pending / in_process / etc. — log it but don't touch the invoice.
