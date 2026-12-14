@@ -47,6 +47,8 @@ export default async function PaymentMethodsPage({
         <MercadoPagoConnectCard
           initialConnection={mp.connection}
           configured={mp.configured}
+          health={mp.health}
+          daysLeft={mp.daysLeft}
           errorParam={sp.mp_error ?? null}
           successParam={sp.mp ?? null}
         />

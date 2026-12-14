@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { adminProcedure, clientProcedure, createTRPCRouter } from "@/server/api/trpc";
 import { getUsdToArsRate } from "@/lib/exchange-rate";
 import { createMpPreference } from "@/lib/mercadoPago";
+import { notifyMpProblem } from "@/lib/mercadoPagoHealth";
 import { env } from "@/lib/env";
 import { sendEmail } from "@/lib/email";
 import { PaymentReviewRequiredEmail } from "@/emails/PaymentReviewRequiredEmail";
@@ -94,9 +95,19 @@ export const paymentsRouter = createTRPCRouter({
           payerEmail: invoice.client.email,
         });
       } catch (err) {
+        // El detalle (respuesta cruda de MP) va al log y al admin, no al
+        // cliente: a él le sirve saber que puede pagar por otro medio.
+        const detail = (err as Error).message;
+        console.error("[payments.createMpPreference]", detail);
+        await notifyMpProblem({
+          reason: "checkout_failed",
+          detail,
+          clientName: invoice.client.fullName,
+        }).catch((e) => console.error("[payments.createMpPreference] aviso:", e));
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
-          message: (err as Error).message,
+          message:
+            "No pudimos abrir Mercado Pago en este momento. Ya nos llegó el aviso; mientras tanto podés pagar por transferencia.",
         });
       }
 

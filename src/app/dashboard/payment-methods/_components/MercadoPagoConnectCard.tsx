@@ -19,11 +19,15 @@ type Connection = {
 export function MercadoPagoConnectCard({
   initialConnection,
   configured,
+  health,
+  daysLeft,
   errorParam,
   successParam,
 }: {
   initialConnection: Connection;
   configured: boolean;
+  health: "ok" | "expiring" | "expired";
+  daysLeft: number | null;
   errorParam: string | null;
   successParam: string | null;
 }) {
@@ -62,9 +66,19 @@ export function MercadoPagoConnectCard({
 
           {initialConnection ? (
             <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-none border border-emerald-200/25 bg-emerald-200/[0.06] px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-emerald-100/95">
-                <span className="h-1.5 w-1.5 rounded-none bg-emerald-300" /> Conectada
-              </span>
+              {health === "expired" ? (
+                <span className="inline-flex items-center gap-1.5 rounded-none border border-rose-300/30 bg-rose-300/[0.08] px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-rose-100/95">
+                  <span className="h-1.5 w-1.5 rounded-none bg-rose-300" /> Vencida
+                </span>
+              ) : health === "expiring" ? (
+                <span className="inline-flex items-center gap-1.5 rounded-none border border-amber-200/30 bg-amber-200/10 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-amber-100/95">
+                  <span className="h-1.5 w-1.5 rounded-none bg-amber-300" /> Por vencer
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-none border border-emerald-200/25 bg-emerald-200/[0.06] px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-emerald-100/95">
+                  <span className="h-1.5 w-1.5 rounded-none bg-emerald-300" /> Conectada
+                </span>
+              )}
             </div>
           ) : (
             <ConnectButton configured={configured} />
@@ -82,6 +96,30 @@ export function MercadoPagoConnectCard({
           <p className="rounded-xl border border-rose-300/25 bg-rose-300/[0.08] px-3 py-2 text-xs text-rose-100/95">
             {errorLabel}
           </p>
+        )}
+
+        {initialConnection && health !== "ok" && (
+          <div
+            className={
+              health === "expired"
+                ? "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300/25 bg-rose-300/[0.08] px-3 py-2.5 text-xs text-rose-100/95"
+                : "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/25 bg-amber-200/[0.07] px-3 py-2.5 text-xs text-amber-100/95"
+            }
+          >
+            <p className="min-w-0 flex-1">
+              {health === "expired"
+                ? "La conexión venció y la renovación automática no funcionó. Tus clientes no pueden pagar con Mercado Pago hasta que reconectes."
+                : `La conexión vence ${
+                    daysLeft === 0 ? "hoy" : daysLeft === 1 ? "mañana" : `en ${daysLeft} días`
+                  } y la renovación automática todavía no pudo renovarla. Reconectá para no cortar los cobros.`}
+            </p>
+            <a
+              href="/api/mp/connect"
+              className="inline-flex shrink-0 items-center rounded-none border border-[#0070F3] bg-[#0070F3] px-3 py-1.5 text-xs font-medium text-white transition hover:border-[#0060d3] hover:bg-[#0060d3]"
+            >
+              Reconectar
+            </a>
+          </div>
         )}
 
         {initialConnection && (

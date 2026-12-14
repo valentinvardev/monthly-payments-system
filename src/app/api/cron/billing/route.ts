@@ -6,9 +6,11 @@ import { InvoiceCreatedEmail } from "@/emails/InvoiceCreatedEmail";
 import { ReminderBeforeDueEmail } from "@/emails/ReminderBeforeDueEmail";
 import { OverdueEmail } from "@/emails/OverdueEmail";
 import { computeNextPeriod } from "@/lib/recurrence";
+import { runMpHealthCheck } from "@/lib/mercadoPagoHealth";
 
 // Daily cron entry point. Idempotent — safe to run more than once on
-// the same day. Three jobs run in order:
+// the same day. Four jobs run in order (the fourth keeps the Mercado
+// Pago connection alive, see lib/mercadoPagoHealth):
 //
 //   1. Auto-generate next invoice for each active plan whose anchor's
 //      cycle lands on today (and no invoice already exists for that
@@ -70,6 +72,7 @@ async function handle(req: NextRequest) {
     reminded: 0,
     markedOverdue: 0,
     overdueNotified: 0,
+    mercadoPago: null as null | { state: string; daysLeft: number | null; alerted: boolean },
     errors: [] as string[],
   };
 
@@ -214,6 +217,18 @@ async function handle(req: NextRequest) {
     }
   } catch (e) {
     results.errors.push(`overdue: ${(e as Error).message}`);
+  }
+
+  // ── 4. Mercado Pago: renovar el token con margen y avisar si no se puede ──
+  try {
+    const mp = await runMpHealthCheck();
+    results.mercadoPago = {
+      state: mp.state,
+      daysLeft: mp.daysLeft,
+      alerted: mp.alerted,
+    };
+  } catch (e) {
+    results.errors.push(`mercadoPago: ${(e as Error).message}`);
   }
 
   return NextResponse.json({ ok: true, results });

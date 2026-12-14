@@ -26,6 +26,17 @@ export async function getValidAccessToken(): Promise<string> {
   const aboutToExpire = expiresAt && expiresAt < Date.now() + REFRESH_LEEWAY_MS;
   if (!aboutToExpire) return conn.accessToken;
 
+  return refreshMpConnection(conn);
+}
+
+// Cambia el refresh token por un par nuevo y lo guarda. Mercado Pago
+// invalida el refresh token usado, así que el par nuevo se persiste
+// siempre antes de devolverlo. Lo usan el pago (cuando el token ya
+// venció) y el chequeo diario, que renueva con semanas de margen.
+export async function refreshMpConnection(conn: {
+  id: string;
+  refreshToken: string | null;
+}): Promise<string> {
   if (!conn.refreshToken) {
     throw new Error(
       "El token de Mercado Pago venció y no hay refresh token guardado. Reconectá tu cuenta.",

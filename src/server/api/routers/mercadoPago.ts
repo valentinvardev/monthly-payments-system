@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { adminProcedure, createTRPCRouter } from "@/server/api/trpc";
 import { env } from "@/lib/env";
+import { daysUntil, MP_ALERT_AHEAD_DAYS } from "@/lib/mercadoPagoHealth";
 
 export const mercadoPagoRouter = createTRPCRouter({
   getConnection: adminProcedure.query(async ({ ctx }) => {
@@ -17,7 +18,18 @@ export const mercadoPagoRouter = createTRPCRouter({
       },
     });
     const configured = Boolean(env.MERCADOPAGO_CLIENT_ID && env.MERCADOPAGO_CLIENT_SECRET);
-    return { connection: conn, configured };
+    // Se calcula acá y no en el cliente para que el render del server y
+    // el del navegador no difieran por el reloj.
+    const daysLeft = daysUntil(conn?.expiresAt ?? null);
+    const health: "ok" | "expiring" | "expired" =
+      daysLeft === null
+        ? "ok"
+        : daysLeft < 0
+          ? "expired"
+          : daysLeft <= MP_ALERT_AHEAD_DAYS
+            ? "expiring"
+            : "ok";
+    return { connection: conn, configured, health, daysLeft };
   }),
 
   disconnect: adminProcedure.mutation(async ({ ctx }) => {

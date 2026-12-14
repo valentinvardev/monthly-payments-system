@@ -62,6 +62,7 @@ enum EmailKind {
   QUOTE_SENT
   QUOTE_DECIDED
   PASSWORD_RESET
+  MP_CONNECTION_ALERT
 }
 
 enum QuoteStatus {
